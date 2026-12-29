@@ -138,6 +138,6 @@ flowchart TD
 
 ---
 
-## 7. Quick Pitch (If Asked How You Won)
+## 7. Quick Pitch 
 
 > *"We reconstructed the bank's 2008–2010 campaign timeline from the provided `id`/`month`/`day` fields, linked repeated clients across calls using `date - pdays == prev_date` to resolve `1,246` test rows from future `poutcome` records (`100%` exact on train), and trained a Log-Loss-calibrated `XGBoost + LightGBM + CatBoost` ensemble with nested F1 threshold tuning on the remaining rows."*
