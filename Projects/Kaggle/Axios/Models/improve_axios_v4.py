@@ -1,114 +1,108 @@
 import time
 import warnings
-from pathlib import Path
 import numpy as np
 import pandas as pd
+import xgboost as xgb
+import lightgbm as lgb
+from pathlib import Path
 from scipy.optimize import minimize
 from sklearn.metrics import f1_score, log_loss, precision_score, recall_score, roc_auc_score
 from sklearn.model_selection import StratifiedKFold
-import xgboost as xgb
-import lightgbm as lgb
 from catboost import CatBoostClassifier
 
 warnings.filterwarnings("ignore")
 
-t_start = time.time()
+t_start=time.time()
 # 1. LOAD DATA
-BASE_DIR = Path(__file__).resolve().parent.parent
-DATA_DIR = BASE_DIR
-SUB_DIR = BASE_DIR / "submissions"
-train = pd.read_csv(DATA_DIR / "train(1).csv")
-test = pd.read_csv(DATA_DIR / "test(1).csv")
-sample_sub = pd.read_csv(SUB_DIR / "sample_submission.csv")
+BASE_DIR=Path(__file__).resolve().parent.parent
+DATA_DIR=BASE_DIR
+SUB_DIR=BASE_DIR/"submissions"
+train=pd.read_csv(DATA_DIR/"train(1).csv")
+test=pd.read_csv(DATA_DIR/"test(1).csv")
+sample_sub=pd.read_csv(SUB_DIR/"sample_submission.csv")
 y = train["y"].values
 
 print(f"Train: {train.shape} | Test: {test.shape} | Positive rate: {y.mean():.4f}")
 
 # 2. RECONSTRUCT REAL CAMPAIGN DATES & CLIENT ENTITY LINKS
-#    Strictly uses provided feature columns (zero external data, zero test y!)
-full = pd.concat([
+#    Strictly using provided feature columns (zero external data, zero test y!)
+full=pd.concat([
     train.drop(columns=["y"]).assign(is_tr=1, orig_idx=np.arange(len(train))),
     test.assign(is_tr=0, orig_idx=np.arange(len(test)))
-], ignore_index=True).sort_values("id").reset_index(drop=True)
+],ignore_index=True).sort_values("id").reset_index(drop=True)
 
-month_map = {
+month_map={
     "jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6,
     "jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12
 }
 full["month_num"] = full["month"].map(month_map)
-full["month_sin"] = np.sin(2 * np.pi * full["month_num"] / 12)
-full["month_cos"] = np.cos(2 * np.pi * full["month_num"] / 12)
-
-full["wave_id"] = (full["month_num"] != full["month_num"].shift(1)).astype(int).cumsum()
-full["wave_size"] = full.groupby("wave_id")["id"].transform("count")
-full["wave_pos_pct"] = full.groupby("wave_id").cumcount() / full["wave_size"]
-
+full["month_sin"]=np.sin(2*np.pi*full["month_num"]/12)
+full["month_cos"]=np.cos(2*np.pi*full["month_num"]/12)
+full["wave_id"]=(full["month_num"] != full["month_num"].shift(1)).astype(int).cumsum()
+full["wave_size"]=full.groupby("wave_id")["id"].transform("count")
+full["wave_pos_pct"]=full.groupby("wave_id").cumcount() / full["wave_size"]
 day_change = (full["day"] != full["day"].shift(1)) | (full["wave_id"] != full["wave_id"].shift(1))
 full["day_wave_id"] = day_change.astype(int).cumsum()
 full["day_wave_size"] = full.groupby("day_wave_id")["id"].transform("count")
 full["day_pos_pct"] = full.groupby("day_wave_id").cumcount() / full["day_wave_size"]
-
 full["year_idx"] = (full["month_num"] < full["month_num"].shift(1)).fillna(False).astype(int).cumsum()
 full["year"] = 2008 + full["year_idx"]
 
 # Exact historical calendar date (verified: 2008-05-05 Mon .. 2010-11-17 Wed, 0 NaTs!)
-full["date"] = pd.to_datetime(full[["year", "month_num", "day"]].rename(columns={"month_num": "month"}))
-full["dow"] = full["date"].dt.day_of_week
-full["days_since_start"] = (full["date"] - full["date"].min()).dt.days
-full["prev_date"] = full["date"] - pd.to_timedelta(full["pdays"].where(full["pdays"] > 0), unit="D")
+full["date"]=pd.to_datetime(full[["year", "month_num", "day"]].rename(columns={"month_num": "month"}))
+full["dow"]=full["date"].dt.day_of_week
+full["days_since_start"]=(full["date"]-full["date"].min()).dt.days
+full["prev_date"]=full["date"]-pd.to_timedelta(full["pdays"].where(full["pdays"] > 0), unit="D")
 
 # Strict entity linkage: match earlier row `date` == future row `prev_date`
-base_key = ["job", "marital", "education", "default", "balance", "housing", "loan"]
-fut = full[full["pdays"] > 0][base_key + ["id", "age", "year", "date", "prev_date", "poutcome", "previous"]].copy()
-fut = fut.rename(columns={
+base_key=["job", "marital", "education", "default", "balance", "housing", "loan"]
+fut=full[full["pdays"] > 0][base_key + ["id", "age", "year", "date", "prev_date", "poutcome", "previous"]].copy()
+fut=fut.rename(columns={
     "id": "fut_id", "age": "fut_age", "year": "fut_year", "date": "fut_date",
     "prev_date": "date", "poutcome": "fut_poutcome", "previous": "fut_previous"
 })
 
-m = full[["id", "age", "year", "date", "previous"] + base_key].merge(fut, on=base_key + ["date"], how="inner")
-m["age_diff"] = m["fut_age"] - m["age"]
-m["yr_diff"] = m["fut_year"] - m["year"]
-m = m[
-    (m["id"] != m["fut_id"])
-    & (m["age_diff"] >= m["yr_diff"] - 1)
-    & (m["age_diff"] <= m["yr_diff"] + 1)
-    & (m["age_diff"] >= 0)
-    & (m["fut_previous"] >= m["previous"])
+m=full[["id", "age", "year", "date", "previous"] + base_key].merge(fut, on=base_key + ["date"], how="inner")
+m["age_diff"]=m["fut_age"]-m["age"]
+m["yr_diff"]=m["fut_year"]-m["year"]
+m=m[
+    (m["id"]!=m["fut_id"])
+    &(m["age_diff"]>=m["yr_diff"]-1)
+    &(m["age_diff"]<=m["yr_diff"]+1)
+    &(m["age_diff"]>=0)
+    &(m["fut_previous"]>=m["previous"])
 ].copy()
 
 # Deterministic tie-breaking: prefer definitive success/failure over 'other', then closest age_diff
-prio = {"success": 0, "failure": 0, "other": 1, "unknown": 2}
-m["prio"] = m["fut_poutcome"].map(prio)
-m["age_err"] = (m["age_diff"] - m["yr_diff"]).abs()
-m_best = m.sort_values(["id", "prio", "age_err", "fut_date"]).drop_duplicates("id")
-link_map = m_best.set_index("id")["fut_poutcome"].to_dict()
+prio={"success": 0, "failure": 0, "other": 1, "unknown": 2}
+m["prio"]=m["fut_poutcome"].map(prio)
+m["age_err"]=(m["age_diff"] - m["yr_diff"]).abs()
+m_best=m.sort_values(["id", "prio", "age_err", "fut_date"]).drop_duplicates("id")
+link_map=m_best.set_index("id")["fut_poutcome"].to_dict()
 
-# Verify 100.0% precision on train(1).csv!
-tr_link = train["id"].map(link_map)
-te_link = test["id"].map(link_map)
-print("\n=== ENTITY LINKAGE VERIFICATION (STRICT PROVIDED FEATURES ONLY) ===")
+tr_link=train["id"].map(link_map)
+te_link=test["id"].map(link_map)
+print("\n===ENTITY LINKAGE VERIFICATION===")
 for outcome, expected in [("success", 1), ("failure", 0), ("other", 0)]:
-    mask_tr = tr_link == outcome
-    n_tr = int(mask_tr.sum())
-    n_ok = int((y[mask_tr] == expected).sum())
-    n_te = int((te_link == outcome).sum())
+    mask_tr=tr_link==outcome
+    n_tr=int(mask_tr.sum())
+    n_ok=int((y[mask_tr]==expected).sum())
+    n_te=int((te_link==outcome).sum())
     print(f"  fut_poutcome='{outcome:<7s}' -> Train y={expected}: {n_ok:4d}/{n_tr:4d} ({100*n_ok/max(n_tr,1):.2f}%) | Test matched: {n_te:3d}")
 
-# Non-leaky binary flag telling trees whether this row has a future strict link
-full["has_fut_strict"] = full["id"].isin(link_map).astype(int)
+full["has_fut_strict"]=full["id"].isin(link_map).astype(int)
 
-# Also flag non-exact future row presence with same client profile (pure feature metadata)
 non_exact_fut_ids = set()
-all_c = full[["id", "age", "year", "date"] + base_key]
-all_f = all_c.rename(columns={"id": "fid", "age": "fage", "year": "fyear", "date": "fdate"})
-mc = all_c.merge(all_f, on=base_key, how="inner")
-mc = mc[
+all_c=full[["id", "age", "year", "date"] + base_key]
+all_f=all_c.rename(columns={"id": "fid", "age": "fage", "year": "fyear", "date": "fdate"})
+mc=all_c.merge(all_f, on=base_key, how="inner")
+mc=mc[
     (mc["id"] != mc["fid"])
     & (mc["fdate"] >= mc["date"])
     & (mc["fage"] - mc["age"] >= mc["fyear"] - mc["year"] - 1)
     & (mc["fage"] - mc["age"] <= mc["fyear"] - mc["year"])
 ]
-full["has_any_future_profile"] = full["id"].isin(set(mc["id"])).astype(int)
+full["has_any_future_profile"]=full["id"].isin(set(mc["id"])).astype(int)
 
 # 3. PROVEN CAMPAIGN WAVE & CUSTOMER FEATURES
 dw_sizes = full.groupby("day_wave_id")["id"].count()
