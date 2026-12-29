@@ -1,0 +1,11 @@
+# CatBoost training logs and temporary index files
+**/catboost_info/
+
+# Python virtual environment and bytecode caches
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+
+# Temporary files
+*.tmp
