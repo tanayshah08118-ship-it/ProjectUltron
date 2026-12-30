@@ -1,0 +1,43 @@
+{
+  "xgb": {
+    "max_depth": 6,
+    "min_child_weight": 10.74737303130883,
+    "subsample": 0.8847137561012196,
+    "colsample_bytree": 0.40537785446623836,
+    "reg_alpha": 0.4560524991467911,
+    "reg_lambda": 3.089220702130547,
+    "gamma": 0.22129194680403125,
+    "max_cat_to_onehot": 6,
+    "max_cat_threshold": 17
+  },
+  "lgb": {
+    "num_leaves": 35,
+    "max_depth": 10,
+    "min_child_samples": 15,
+    "subsample": 0.7493154059152319,
+    "colsample_bytree": 0.4973705921816267,
+    "reg_alpha": 0.18501135200267815,
+    "reg_lambda": 3.093862061544747,
+    "cat_smooth": 58.81206695315529,
+    "min_split_gain": 0.11306928710406029
+  },
+  "lgb_unm": {
+    "num_leaves": 31,
+    "max_depth": 9,
+    "min_child_samples": 41,
+    "subsample": 0.7787160525706821,
+    "colsample_bytree": 0.42785830540772996,
+    "reg_alpha": 0.13345890497483695,
+    "reg_lambda": 2.914198310101685,
+    "cat_smooth": 47.0040570758155,
+    "min_split_gain": 0.17893441592481138
+  },
+  "cb": {
+    "depth": 8,
+    "l2_leaf_reg": 3.185244215425131,
+    "random_strength": 0.9555185610442123,
+    "subsample": 0.7621480563013057,
+    "max_ctr_complexity": 2,
+    "min_data_in_leaf": 8
+  }
+}
