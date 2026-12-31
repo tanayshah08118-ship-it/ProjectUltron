@@ -89,8 +89,9 @@ def main():
             # 1. XGBoost (v7 wall-broken: max_cat_threshold=5!)
             xm = xgb.XGBClassifier(
                 n_estimators=4000, learning_rate=0.018,
+                tree_method="hist", device="cuda",
                 enable_categorical=True, eval_metric="logloss",
-                early_stopping_rounds=90, n_jobs=-1,
+                early_stopping_rounds=90,
                 random_state=seed + fold, **params["xgb"]
             )
             xm.fit(X_low.iloc[tr_idx], y_tr, eval_set=[(X_low.iloc[val_idx], y_val)], verbose=False)
@@ -140,12 +141,13 @@ def main():
             oof["lgb_unm"][val_idx] += lu.predict_proba(X_unm.iloc[val_idx])[:, 1] / len(SEEDS)
             preds["lgb_unm"] += lu.predict_proba(X_test_unm)[:, 1] / (N_FOLDS * len(SEEDS))
 
-            # 5. CatBoost (v7: depth=7, l2_leaf_reg=12.8, rsm=0.403!)
+            # 5. CatBoost GPU (rsm stripped because GPU Logloss does not support rsm)
+            cb_params = {k: v for k, v in params["cb"].items() if k != "rsm"}
             cb = CatBoostClassifier(
                 iterations=3200, learning_rate=0.03,
                 bootstrap_type="Bernoulli", eval_metric="Logloss",
-                cat_features=all_cat_cols, thread_count=-1,
-                random_seed=seed + fold, verbose=0, **params["cb"]
+                cat_features=all_cat_cols, task_type="GPU",
+                random_seed=seed + fold, verbose=0, **cb_params
             )
             cb.fit(
                 X_cb.iloc[tr_idx], y_tr,

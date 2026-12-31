@@ -271,8 +271,9 @@ def main():
             for f_i, (tr_i, va_i) in enumerate(tune_splits):
                 xm = xgb.XGBClassifier(
                     n_estimators=2000, learning_rate=0.035,
+                    tree_method="hist", device="cuda",
                     enable_categorical=True, eval_metric="logloss",
-                    early_stopping_rounds=50, n_jobs=-1,
+                    early_stopping_rounds=50,
                     random_state=42 + f_i, **params
                 )
                 xm.fit(X_low.iloc[tr_i], y[tr_i], eval_set=[(X_low.iloc[va_i], y[va_i])], verbose=False)
@@ -370,7 +371,7 @@ def main():
                 cb = CatBoostClassifier(
                     iterations=1600, learning_rate=0.05,
                     bootstrap_type="Bernoulli", eval_metric="Logloss",
-                    cat_features=all_cat_cols, thread_count=-1,
+                    cat_features=all_cat_cols, task_type="GPU",
                     random_seed=42 + f_i, verbose=0, **params
                 )
                 cb.fit(
@@ -413,8 +414,9 @@ def main():
             # 1. XGBoost (Optuna-tuned)
             xm = xgb.XGBClassifier(
                 n_estimators=3500, learning_rate=0.02,
+                tree_method="hist", device="cuda",
                 enable_categorical=True, eval_metric="logloss",
-                early_stopping_rounds=80, n_jobs=-1,
+                early_stopping_rounds=80,
                 random_state=seed + fold, **best_params["xgb"]
             )
             xm.fit(X_low.iloc[tr_idx], y_tr, eval_set=[(X_low.iloc[val_idx], y_val)], verbose=False)
@@ -450,11 +452,12 @@ def main():
             preds["lgb_unm"] += lu.predict_proba(X_test_unm)[:, 1] / (N_FOLDS * len(SEEDS))
 
             # 4. CatBoost (Optuna-tuned, 2 seeds, day_wave_id_cat)
+            cb_params = {k: v for k, v in best_params["cb"].items() if k != "rsm"}
             cb = CatBoostClassifier(
                 iterations=2800, learning_rate=0.03,
                 bootstrap_type="Bernoulli", eval_metric="Logloss",
-                cat_features=all_cat_cols, thread_count=-1,
-                random_seed=seed + fold, verbose=0, **best_params["cb"]
+                cat_features=all_cat_cols, task_type="GPU",
+                random_seed=seed + fold, verbose=0, **cb_params
             )
             cb.fit(
                 X_cb.iloc[tr_idx], y_tr,

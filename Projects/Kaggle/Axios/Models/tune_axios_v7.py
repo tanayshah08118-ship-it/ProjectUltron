@@ -264,8 +264,9 @@ def main():
         for f_i, (tr_i, va_i) in enumerate(splits):
             xm = xgb.XGBClassifier(
                 n_estimators=2500, learning_rate=0.03,
+                tree_method="hist", device="cuda",
                 enable_categorical=True, eval_metric="logloss",
-                early_stopping_rounds=60, n_jobs=-1,
+                early_stopping_rounds=60,
                 random_state=42 + f_i, **params
             )
             xm.fit(X_low.iloc[tr_i], y[tr_i], eval_set=[(X_low.iloc[va_i], y[va_i])], verbose=False)
@@ -459,7 +460,7 @@ def main():
     scores["et"] = {"v6_seed": v6_et_ll, "v7_best": st.best_value}
     print(f"ET ({args.et_trials}t, {time.time()-t0:.0f}s) | v6: {v6_et_ll:.5f} -> v7: {st.best_value:.5f} ({st.best_value - v6_et_ll:+.5f}) | {st.best_params}", flush=True)
 
-    # 7. Fast rsm-accelerated CatBoost refinement (starting from v6's cb winner!)
+    # 7. GPU-accelerated CatBoost refinement (starting from v6's cb winner; rsm omitted for GPU)
     cb_skf = StratifiedKFold(n_splits=3, shuffle=True, random_state=42)
     cb_splits = list(cb_skf.split(X_cb, y))
 
@@ -469,7 +470,6 @@ def main():
             "l2_leaf_reg": trial.suggest_float("l2_leaf_reg", 1.0, 15.0, log=True),
             "random_strength": trial.suggest_float("random_strength", 0.2, 3.0),
             "subsample": trial.suggest_float("subsample", 0.65, 0.95),
-            "rsm": trial.suggest_float("rsm", 0.35, 0.95),
             "max_ctr_complexity": trial.suggest_int("max_ctr_complexity", 1, 2),
             "min_data_in_leaf": trial.suggest_int("min_data_in_leaf", 1, 30),
             "one_hot_max_size": trial.suggest_int("one_hot_max_size", 2, 20),
@@ -479,7 +479,7 @@ def main():
             cb = CatBoostClassifier(
                 iterations=1800, learning_rate=0.05,
                 bootstrap_type="Bernoulli", eval_metric="Logloss",
-                cat_features=all_cat_cols, thread_count=-1,
+                cat_features=all_cat_cols, task_type="GPU",
                 random_seed=42 + f_i, verbose=0, **params
             )
             cb.fit(X_cb.iloc[tr_i], y[tr_i], eval_set=(X_cb.iloc[va_i], y[va_i]),
@@ -490,8 +490,7 @@ def main():
     if args.cb_trials > 0:
         t0 = time.time()
         st = optuna.create_study(direction="minimize", sampler=optuna.samplers.TPESampler(seed=107, multivariate=True))
-        enq_cb = dict(v6p["cb"])
-        enq_cb["rsm"] = 0.95
+        enq_cb = {k: v for k, v in v6p["cb"].items() if k != "rsm"}
         enq_cb["one_hot_max_size"] = 2
         st.enqueue_trial(enq_cb)
         st.optimize(obj_cb, n_trials=args.cb_trials)
